@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+name=${1:?usage: module NAME SOURCE OUTPUT}
+source=${2:?missing Lisp source}
+out=${3:?missing output directory}
+sdk=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+runtime=$("$sdk/tools/bootstrap")
+mkdir -p "$out/entrypoint" "$out/miser/modules"
+cp "$runtime/miser" "$runtime/NOTICES" "$out/miser/"
+cp "$runtime/modules/asdf.tape" "$runtime/modules/miser-socket.tape" "$out/miser/modules/"
+cp "$sdk/entrypoint/main.dang" "$sdk/entrypoint/dang.toml" "$out/entrypoint/"
+cp "$sdk/vendor/st-json/LICENSE" "$out/ST-JSON-LICENSE"
+cp "$source" "$out/main.lisp"
+source=$(realpath "$source")
+out=$(realpath "$out")
+cd "$sdk"
+exec "$runtime/miser" tools/generate.lisp "$name" "$source" "$out/"

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Write a candidate schema to stdout for inspection before updating the SDK.
+set -eu
+cd "$(dirname "$0")/.."
+runtime=$(tools/bootstrap)
+mkdir -p build
+dagger api query --doc tools/schema.graphql >build/schema.json
+exec "$runtime/miser" tools/schema.lisp <build/schema.json

@@ -1,0 +1,30 @@
+type Entrypoint implements ModuleEntrypoint {
+  pub types(workspace: Workspace!): [TypeDef!]! {
+    ModuleTypes().all
+  }
+
+  pub call(
+    workspace: Workspace!,
+    receiverType: String!,
+    receiverValue: JSON,
+    fnName: String!,
+    fnArgs: JSON!,
+    callDigest: String,
+  ): JSON! {
+    let request = JSON.encode({{
+      receiverType: receiverType,
+      receiverValue: receiverValue,
+      fnName: fnName,
+      fnArgs: fnArgs,
+    }})
+    let result = container
+      .withDirectory("/sdk", currentModule.source)
+      .withWorkdir("/sdk")
+      .withEnvVariable("DAGGER_CLIENT_VERSION", "v1.0.0")
+      .withEnvVariable("DAGGER_MODULE_CALL_DIGEST", callDigest ?? "")
+      .withExec(["/sdk/dispatch", "/result.json"], stdin: request)
+      .file("/result.json")
+      .contents
+    (result :: JSON!)
+  }
+}

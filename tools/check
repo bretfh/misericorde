@@ -1,0 +1,43 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+case ${1:-offline} in
+    offline|live) ;;
+    *) echo 'usage: tools/check [offline|live]' >&2; exit 2 ;;
+esac
+runtime=$(tools/bootstrap)
+module=./build/modules/cl-workflows
+mkdir -p build/fasl
+CL_SOURCE_REGISTRY="$PWD/" ASDF_OUTPUT_TRANSLATIONS="/:$PWD/build/fasl/" \
+    "$runtime/miser" tests/load-system.lisp
+"$runtime/miser" tests/unit.lisp
+tools/module cl-workflows examples/cl-workflows.lisp "$module"
+"$runtime/miser" tests/check-generated.lisp
+printf '%s' '{"receiverType":"ClWorkflows","fnName":"Version","fnArgs":"{}"}' |
+    "$module/dispatch" build/version.json
+grep -Eq '^"[^"]+"$' build/version.json
+ASDF_OUTPUT_TRANSLATIONS="/:$PWD/build/fasl/" CL_SOURCE_REGISTRY="$PWD/tests/systems//" \
+    "$runtime/miser" tests/project/check.lisp
+if CL_SOURCE_REGISTRY="$PWD/tests/project/" "$runtime/miser" tests/project/check.lisp >build/no-deps.log 2>&1; then
+    echo "ASDF found example outside the isolated registry" >&2
+    exit 1
+fi
+grep -qi example build/no-deps.log
+echo "Offline checks passed"
+test "${1:-offline}" = live || exit 0
+
+mkdir -p build/live
+tools/schema >build/schema.lisp
+cmp src/schema.lisp build/schema.lisp
+dagger api call -m "$module" check --source=./tests/simple
+dagger api call -m "$module" check-with-systems --source=./tests/project --systems=./tests/systems
+tools/module type-checks tests/types.lisp build/modules/type-checks
+check_names() {
+    dagger api call -m ./build/modules/type-checks prefix-names --names=a,b "$@"
+}
+test "$(check_names)" = "$(printf 'a\nb')"
+test "$(check_names --prefix=test-)" = "$(printf 'test-a\ntest-b')"
+systems=$(tools/systems examples/hello/ocicl.csv)
+dagger api call -m "$module" build --source=./examples/hello --systems="$systems" -o build/hello
+test "$(env -i PATH=/nonexistent ./build/hello Dagger)" = 'Hello, Dagger!'
+dagger api with-session "$runtime/miser" tests/live.lisp

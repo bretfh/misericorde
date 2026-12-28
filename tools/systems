@@ -1,0 +1,16 @@
+#!/bin/sh
+# Print a directory suitable for a Dagger Directory argument.
+set -eu
+lock=$(realpath "${1:?usage: tools/systems path/to/ocicl.csv [cache-directory]}")
+test -f "$lock" || { echo "Missing lockfile: $lock" >&2; exit 1; }
+hash=$(sha256sum <"$lock")
+deps=${2:-build}/ocicl-${hash%% *}
+mkdir -p "$deps/ocicl"
+cp "$lock" "$deps/ocicl.csv"
+cd "$deps"
+ocicl install >&2
+if ! cmp -s "$lock" ocicl.csv; then
+    echo "OCICL changed its copy of $lock. Resolve the dependency changes in the project." >&2
+    exit 1
+fi
+realpath ocicl

@@ -1,0 +1,20 @@
+query Bindings {
+  __schema {
+    types {
+      name kind
+      enumValues { name }
+      fields {
+        name type { ...Type }
+        args {
+          name defaultValue type { ...Type }
+          directives { name args { name value } }
+        }
+      }
+    }
+  }
+}
+fragment Type on __Type {
+  kind name ofType {
+    kind name ofType { kind name ofType { kind name ofType { kind name } } }
+  }
+}

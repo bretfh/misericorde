@@ -1,0 +1,6 @@
+(in-package #:dagger)
+(defun dispatch-main ()
+  (let ((result (dispatch *standard-input*)))
+    (with-open-file (out (first (miser-sys:program-arguments))
+                         :direction :output :if-exists :supersede)
+      (st-json:write-json result out))))

@@ -1,0 +1,3 @@
+dang = "2.5"
+[imports.Dagger]
+dagger = "v1.0.0"

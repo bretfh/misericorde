@@ -1,0 +1,29 @@
+#!/bin/sh
+# Fetch a self-contained release, or accept an explicitly provided runtime tree.
+set -eu
+cd "$(dirname "$0")/.."
+dir=${MISER_HOME:-"$PWD/build/miser"}
+complete() {
+    test -x "$dir/miser" && test -f "$dir/modules/asdf.tape" &&
+        test -f "$dir/modules/miser-socket.tape" && test -f "$dir/NOTICES"
+}
+if ! complete; then
+    if test -n "${MISER_HOME:-}"; then
+        echo "MISER_HOME must contain miser, NOTICES and the ASDF and socket tapes" >&2
+        exit 1
+    fi
+    test "$(uname -sm)" = "Linux x86_64" || { echo 'Supply a compatible MISER_HOME' >&2; exit 1; }
+    mkdir -p build
+    zip=build/miser-linux-x64-musl-v0.5.0.zip
+    sha=03b617c28be0fd21605e89ac875fd4d3c68f8a7cef8f1c528aa4eb02d6023376
+    verify() { printf '%s  %s\n' "$sha" "$zip" | sha256sum --check --status; }
+    if ! test -f "$zip" || ! verify; then
+        curl --fail --location --silent --show-error --retry 2 --output "$zip" \
+          "https://github.com/coalton-lang/miser/releases/download/v0.5.0/${zip##*/}"
+        verify || { echo "Miser archive checksum mismatch" >&2; exit 1; }
+    fi
+    unzip -oq "$zip" miser/miser miser/NOTICES miser/modules/asdf.tape miser/modules/miser-socket.tape -d build
+    chmod +x "$dir/miser"
+    complete
+fi
+(cd "$dir" && pwd)

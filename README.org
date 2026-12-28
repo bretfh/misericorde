@@ -1,0 +1,157 @@
+#+title: Common Lisp SDK for Dagger
+
+=misericorde= lets a Common Lisp process drive Dagger and lets Dagger call
+ordinary Lisp functions as module operations. The runtime here is Miser
+0.5.0 on Linux x86-64. The checked-in bindings target Dagger 1.0.0.
+
+* Build and run an executable
+
+Run these commands from the SDK checkout. The first bootstrap needs
+=curl=, =sha256sum= and =unzip=. It verifies a pinned static Miser archive
+and keeps the runtime under =build/miser/=. To supply an existing runtime,
+set =MISER_HOME= to an absolute directory containing =miser=, =NOTICES=,
+=modules/asdf.tape= and =modules/miser-socket.tape=.
+
+The build needs the Dagger CLI with an engine and the OCICL CLI. OCICL
+needs registry access on the first install. The example uses an empty
+container, so the engine can build it without fetching a base image.
+
+#+begin_src sh
+tools/module cl-workflows examples/cl-workflows.lisp build/modules/cl-workflows
+systems=$(tools/systems examples/hello/ocicl.csv)
+dagger api call -m ./build/modules/cl-workflows build \
+    --source=./examples/hello --systems="$systems" -o build/hello
+./build/hello Common Lisp
+#+end_src
+
+Expected output is =Hello, Common Lisp!=. Only the CLI export writes the
+executable to the host. Other module functions can consume the same File
+directly. In [[file:examples/cl-workflows.lisp][the module]], the actual build is
+
+#+begin_src lisp
+(defun build (source systems)
+  "Build the hello executable from the ASDF project and the resolved OCICL tree."
+  (-> (environment)
+      (with-systems systems)
+      (dagger:with-directory "/src" source)
+      (dagger:with-exec '("/opt/miser/miser" "build.lisp"))
+      (dagger:file "/src/hello")))
+
+(dagger:register 'build '((source :directory) (systems :directory)) :file)
+#+end_src
+
+- [[file:examples/hello/hello.asd][hello.asd]] declares the system, components and Alexandria dependency.
+- [[file:examples/hello/ocicl.csv][ocicl.csv]] pins the dependency. =tools/systems= runs =ocicl install= on a
+  copy under =build/ocicl-<sha256>/= and fails if OCICL changes the copy.
+  Its optional second argument selects a different cache root. An existing
+  OCICL tree can be passed directly as =--systems=.
+- The module copies Miser to =/opt/miser=, the resolved systems to
+  =/systems= and the source to =/src=. =CL_SOURCE_REGISTRY=/src/:/systems//=
+  keeps the host's ASDF registry out of the build.
+- [[file:examples/hello/build.lisp][build.lisp]] asks ASDF to load the system, then calls
+  =miser-exe:save-executable= with the application's entry point. The
+  application owns its build instructions and output path. A native
+  project may also require a toolchain image and shared libraries.
+
+Keep the source directory narrow. Putting generated binaries, logs or a
+changing dependency cache in the source input can invalidate unrelated
+work. OCICL's downloaded tree and Dagger's execution cache have independent
+lifetimes. A repeated call may reuse the result while the engine retains
+it. Export still writes a local file.
+
+* Use the client from a Lisp program
+
+Save this as =build/client.lisp= and run
+=dagger api with-session build/miser/miser build/client.lisp= at the SDK root
+after the example build.
+
+#+begin_src lisp
+(load "src/load.lisp")
+(dagger:with-session ()
+  (write-string
+   (dagger:-> (dagger:container)
+              (dagger:with-file "/hello" (dagger:host-file "build/hello"))
+              (dagger:with-exec '("/hello" "from" "Dagger"))
+              dagger:stdout)))
+#+end_src
+
+For ASDF, load =misericorde= for the client or =misericorde/sdk= for module
+registration as well. The client reads =DAGGER_SESSION_PORT= and
+=DAGGER_SESSION_TOKEN= from the calling process. =dagger:with-session=
+also accepts explicit =:port= and =:token= arguments for a loopback
+session. Keep object IDs within the session that produced them.
+
+=dagger:->= inserts the prior value first and =dagger:->>= inserts it last.
+Container, directory and file transformations construct lazy selections.
+Scalar results, lists of objects and interface results require a query.
+=dagger:id= obtains a handle. Use =dagger:sync= to force execution,
+=dagger:stdout= to read a command result, and =dagger:export-file= or
+=dagger:export-directory= to write an artifact from a host client.
+
+[[file:src/operations.lisp][Positional helpers]] cover common operations. The =dagger.api= package
+exposes 963 generated functions named by receiver and field. For example,
+=dagger.api:container.with-exec= takes a container followed by =:args= and
+optional keywords such as =:stdin= or =:expect=. Inspect signatures with
+
+#+begin_src lisp
+(documentation 'dagger.api:container.with-exec 'function)
+#+end_src
+
+Enums accept their exact strings or keywords such as =:locked=. Pass
+=:null= for an explicit nullable value. Use Lisp lists for arrays and
+ST-JSON objects for input records. Scalar results use ST-JSON's JSON
+representation, including =:true= and =:false=. The client sends values
+as GraphQL variables. =dagger:query= accepts a raw document and variables.
+Catch =dagger:session-error= for transport failures, =dagger:query-error=
+for API errors, or its subtype =dagger:exec-error= for command failures.
+=dagger:exec-exit-code= and =dagger:exec-stderr= expose available details.
+
+* Publish a function
+
+#+begin_src lisp
+(defpackage #:greeting (:use #:cl))
+(in-package #:greeting)
+(dagger:defmodule greeting)
+
+(defun greet (name)
+  "Return a greeting for NAME."
+  (format nil "Hello, ~A!" name))
+
+(dagger:register 'greet '((name :string)) :string)
+#+end_src
+
+Save as =greeting.lisp= and run
+
+#+begin_src sh
+tools/module greeting greeting.lisp build/modules/greeting
+dagger api call -m ./build/modules/greeting greet --name=Ada
+#+end_src
+
+Registration specifies the wire types and positional argument order.
+Use =:string=, =:integer=, =:boolean=, core objects such as =:file=,
+=(:list :string)= or =(:optional :directory)=. A missing optional argument
+arrives as =:null=. Module booleans map to Lisp =t= and =nil=. Helpers
+remain private unless registered. Use one stateless root per module.
+The compiler loads the source locally, so only compile trusted code.
+Choose a dedicated output directory and rebuild it when the source or SDK
+changes. =tools/module= produces the dispatch executable, type declarations,
+the shared [[file:entrypoint/main.dang][Dang entrypoint]], runtime and notices. Dagger calls the
+dispatcher over JSON. This standalone packaging command currently supplies
+the module, with no integration into =dagger module init=.
+
+* Verify and regenerate
+
+- =tools/check= runs offline after bootstrap. It loads both ASDF systems,
+  checks public symbols and field signatures, exercises dispatch and
+  validates ASDF dependency isolation.
+- =tools/check live= also tests typed module calls, checks the engine
+  schema, builds the executable and runs it in a second empty container
+  containing only the exported file. The client test deliberately invokes
+  a missing executable to verify error handling.
+- =tools/schema >build/candidate.lisp= generates bindings from a running
+  engine. Compare with =src/schema.lisp= before replacing it. The full
+  generated surface is checked for naming collisions. Live integration
+  tests cover a subset of operations.
+
+The vendored ST-JSON is OCICL release 20240503-4a0025b by Streamtech &
+Marijn Haverbeke. Its [[file:vendor/st-json/LICENSE][license]] and Miser's notices accompany each bundle.
